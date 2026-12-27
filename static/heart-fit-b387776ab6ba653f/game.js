@@ -46,16 +46,21 @@ for(const m of [3,6,9,12,15]){
 }
 function gem(q,i,lock=false,seated=false){
  const shape=q.map(([x,y,m])=>'M'+(x*50)+' '+(y*50)+shapes[m]).join('')
- let joins='',tops=''
+ let joins='',tops='',bridges=''
  for(const [x,y,m] of q){
   const a=50*x,b=50*y
-  if((m&2)&&q.some(([u,v,f])=>u===x+1&&v===y&&(f&8)))joins+=`M${a+46} ${b+6}h8v38h-8z`
-  if((m&4)&&q.some(([u,v,f])=>u===x&&v===y+1&&(f&1)))joins+=`M${a+6} ${b+46}h38v8h-38z`
+  const right=(m&2)&&q.some(([u,v,f])=>u===x+1&&v===y&&(f&8))
+  const below=(m&4)&&q.some(([u,v,f])=>u===x&&v===y+1&&(f&1))
+  if(right)joins+=`M${a+46} ${b+6}h8v38h-8z`
+  if(below)joins+=`M${a+6} ${b+46}h38v8h-38z`
+  // A continuous tinted neck joins adjacent cells within a piece.
+  if(right)bridges+=`M${a+43} ${b+11}h14v28h-14z`
+  if(below)bridges+=`M${a+11} ${b+43}h28v14h-28z`
   // Keep the colour and silhouette visible while the texture downloads.
   const [cx,cy]={3:[34,16],6:[34,34],9:[16,16],12:[16,34],15:[25,25]}[m]
   tops+=`<path fill="${colors[i]}" opacity=".12" transform="translate(${a+cx*.15} ${b+cy*.15}) scale(.85)" d="M0 0${shapes[m]}"/><svg x="${a}" y="${b}" width="50" height="50" viewBox="${i*152+1} ${[3,6,9,12,15].indexOf(m)*152+1} 150 150" overflow="hidden"><use href="#texture"/></svg><g transform="translate(${a} ${b})">${rims[m]}</g>`
  }
- const tiles=`<path d="${shape}" fill="transparent"/><g pointer-events="none" opacity="${seated ? .71 : .87}"><path fill="${colors[i]}" d="${joins}"/><path fill="#231129" opacity=".08" d="${joins}"/>${tops}</g>`
+ const tiles=`<path d="${shape}" fill="transparent"/><g pointer-events="none" opacity="${seated ? .71 : .87}"><path fill="${colors[i]}" d="${joins}"/><path fill="#231129" opacity=".08" d="${joins}"/>${tops}<path d="${bridges}" fill="${colors[i]}" opacity=".57"/><path d="${shape}" fill="url(#sheen)"/></g>`
  let mark=''
  if(lock){
  let [x,y]=q.find(t=>t[2]===15)||q[0]
@@ -66,6 +71,10 @@ function gem(q,i,lock=false,seated=false){
 // Each recess stays under the translucent piece, including shared half tiles.
 let base=`<defs>
  <image id="texture" width="1520" height="760" href="tiles.png"/>
+ <linearGradient id="sheen" x2=".35" y2="1">
+  <stop stop-color="white" stop-opacity=".14"/><stop offset=".36" stop-color="white" stop-opacity=".06"/>
+  <stop offset=".37" stop-color="white" stop-opacity="0"/>
+ </linearGradient>
  <linearGradient id="floor" x2=".16" y2="1">
   <stop stop-color="#c5d5cd"/><stop offset=".26" stop-color="#dbe6df"/><stop offset="1" stop-color="#e4ede7"/>
  </linearGradient>
@@ -83,6 +92,73 @@ for(const id of valid.keys()){
  base+=`<use href="#socket" x="${id%10*50}" y="${Math.floor(id/10)*50}"/>`
 }
 let data=JSON.parse(localStorage.getItem('heartfitHalf1')||'{"l":0,"done":[],"games":{},"sound":true}'),l=data.l,g,sel=null,drag=null,tm,audio
+const today=()=>new Date().toISOString().slice(0,10)
+const dailyLevel=date=>((Date.parse(date)/86400000*47)%120+120)%120
+const dayLabel=d=>new Date(d).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'})
+let daily='',clock=null,lastTap=null,hold,hintIndex=null,hintStage=0
+data.best??={}
+const gameKey=()=>daily||String(l)
+const complete=()=>g.p.every(p=>p.in)
+const duration=ms=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')
+function pause(){
+ if(clock!==null){g.ms+=performance.now()-clock;clock=null;save()}
+}
+function resume(){
+ if(clock===null&&g?.started&&!complete()&&!document.hidden&&!modal.open)clock=performance.now()
+}
+function stats(){
+ const elapsed=g.ms+(clock===null?0:performance.now()-clock)
+ $('stats').textContent=duration(elapsed)+' · '+g.moves+' move'+(g.moves===1?'':'s')
+ const best=data.best[gameKey()]
+ $('best').textContent=best?'Best '+duration(best.ms)+' · '+best.moves+' move'+(best.moves===1?'':'s'):''
+ $('daily').textContent=daily?'Back to levels':'Daily'+(data.games[today()]?.p.every(p=>p.in)?' ✓':'')
+ $('daily').setAttribute('aria-pressed',String(!!daily))
+}
+function begin(){g.started=true;resume()}
+setInterval(()=>{if(clock!==null){stats();if(performance.now()-clock>10000){pause();resume()}}},500)
+document.addEventListener('visibilitychange',()=>document.hidden?pause():resume())
+window.addEventListener('pagehide',pause)
+window.addEventListener('pageshow',resume)
+modal.addEventListener('close',resume)
+document.head.insertAdjacentHTML('beforeend',`<style>
+#tools{display:flex;align-items:center;gap:12px;padding:8px 24px;border-bottom:1px solid var(--line);font-size:14px;font-variant-numeric:tabular-nums}
+#tools button{font-size:inherit;height:34px;padding:0 12px;border-radius:20px;gap:6px}
+#tools svg{width:16px;height:16px}
+#stats{font-weight:600;white-space:nowrap}#best{color:#607569;font-size:13px}
+#daily{margin-left:auto;color:var(--green);background:#eff8ed;border-color:#daebda}
+#daily[aria-pressed=true]{background:var(--green);color:white}
+#ghost{filter:drop-shadow(0 10px 7px #122c3155);opacity:.97}
+#board g[data-id],.slot{-webkit-touch-callout:none;touch-action:none}
+#shareURL{width:100%;padding:10px;font:inherit;user-select:text}
+@media(max-width:750px){#tools{padding:6px 12px;font-size:12px;gap:6px;flex-wrap:wrap}#tools button{height:31px;padding:0 9px}#best:not(:empty){order:4;flex-basis:100%;font-size:11px}#tools #share{font-size:0;gap:0}#daily svg{display:none}}
+</style>`)
+icons.share='M9 8H5V21H19V8H15M12 14V2M8 6L12 2L16 6'
+document.querySelector('nav').insertAdjacentHTML('afterend',`<div id="tools"><span id="stats"></span><span id="best"></span><button id="daily"></button><button id="share" aria-label="Share challenge">${icon('share')}Share</button></div>`)
+$('daily').onclick=()=>daily?start(data.l):openDay(today())
+function openDay(d){start(dailyLevel(d),false,d)}
+function route(){
+ const hash=location.hash.slice(1)
+ if(/^daily=\d{4}-\d\d-\d\d$/.test(hash)){
+  const d=hash.slice(6)
+  if(Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d)return openDay(d)
+ }
+ const n=/^level=\d+$/.test(hash)?Number(hash.slice(6)):0
+ start(n>=1&&n<=120?n-1:data.l)
+}
+window.addEventListener('hashchange',route)
+$('share').onclick=async()=>{
+ const url=location.href
+ try{
+  if(navigator.share){await navigator.share({title:'Heart Fit',url});return}
+  await navigator.clipboard.writeText(url);note('Challenge link copied')
+ }catch(e){
+  if(e.name==='AbortError')return
+  show('Share challenge','<p>Copy this link to share the puzzle.</p><input id="shareURL" readonly aria-label="Challenge link">')
+  $('shareURL').value=url;$('shareURL').select()
+ }
+}
+function buzz(){if(data.sound)navigator.vibrate?.(12)}
+
 // Keep storage and serialization off the pointer path. Flush before leaving.
 let pendingSave
 function save(){
@@ -92,8 +168,8 @@ function save(){
 function flush(){
  clearTimeout(pendingSave)
  pendingSave=null
- data.l=l
- for(let k in data.games)if(+k!==l)data.games[k].history=data.games[k].history.slice(-3)
+ if(!daily)data.l=l
+ for(let k in data.games)if(k!==gameKey())data.games[k].history=data.games[k].history.slice(-3)
  localStorage.setItem('heartfitHalf1',JSON.stringify(data))
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&pendingSave)flush()})
@@ -104,11 +180,23 @@ function tone(freq=440){
 }
 function note(s){clearTimeout(tm);$('toast').textContent=s;tm=setTimeout(()=>$('toast').textContent='',2500)}
 
-function start(n,reset=false){
+function start(n,reset=false,date=""){
  if(!Number.isInteger(n)||n<0||n>=solutions.length)return
- l=n;sel=null;note('');modal.close()
- if(reset||!data.games[l])data.games[l]={p:solutions[l].map((q,i)=>({q:fixed().includes(i)?q:initial(i),in:fixed().includes(i)})),history:[]}
- g=data.games[l];render()
+ pause()
+ if(drag)end({type:'pointercancel',pointerId:drag.id})
+ daily=date;l=n;sel=null;lastTap=null
+ if(!daily)data.l=l
+ history.replaceState(null,'',daily?'#daily='+daily:'#level='+(l+1))
+ const id=gameKey()
+ const oldDays=Object.keys(data.games).filter(k=>k.includes('-')&&k!==id).sort()
+ for(const day of oldDays.slice(0,-29))delete data.games[day]
+ note('');modal.close()
+ if(reset||!data.games[id])data.games[id]={p:solutions[l].map((q,i)=>({q:fixed().includes(i)?q:initial(i),in:fixed().includes(i)})),history:[]}
+ g=data.games[id]
+ g.legacy??=g.ms==null&&(!!g.history.length||g.p.some((p,i)=>p.in&&!fixed().includes(i)))
+ g.moves??=g.history.length;g.ms??=0
+ if(g.legacy)g.started=true
+ displayed=-1;render();resume()
 }
 const order=[0,2,3,5,6,9,1,4,7,8]
 const slots=[],layers=[],drawn=[]
@@ -116,6 +204,7 @@ let displayed=-1,frame=0,lastPointer,previewKey=''
 board.innerHTML=base+solutions[0].map((_,i)=>'<g id="layer'+i+'"></g>').join('')+'<g id="guide" pointer-events="none" opacity=".62"></g>'
 const overlay=$('guide')
 function select(i){
+ hintIndex=null;hintStage=0
  sel=i
  if(frame){cancelAnimationFrame(frame);frame=0}
  overlay.onpointerdown=null
@@ -125,16 +214,17 @@ function select(i){
  for(const j of order){
   const slot=slots[j]
   if(slot)slot.className='slot'+(j===i?' selected':'')
-  layers[j].style.filter='drop-shadow(0 1.6px 1.1px #112c3316)'+(j===i?' brightness(1.14)':'')
+  layers[j].style.filter='drop-shadow(0 2px 1.35px #112c3326)'+(j===i?' brightness(1.14)':'')
  }
 }
 function render(){
+ stats()
  save()
  if(displayed!==l){
   displayed=l;drawn.length=0
-  $('level').textContent='Level '+String(l+1).padStart(2,'0')
+  $('level').textContent=daily?dayLabel(daily):'Level '+String(l+1).padStart(2,'0')
   $('difficulty').textContent=tiers[Math.floor(l/24)]
-  $('prev').disabled=!l;$('next').disabled=l===119
+  $('prev').disabled=!!daily||!l;$('next').disabled=!!daily||l===119
   tray.innerHTML='';tray.dataset.n=10-fixed().length
   for(const i of order){
    const layer=layers[i]=$('layer'+i)
@@ -142,7 +232,7 @@ function render(){
    if(fixed().includes(i)){delete layer.dataset.id;continue}
    const b=slots[i]=document.createElement('button')
    b.dataset.id=i;b.setAttribute('aria-label',names[i]+' piece')
-   b.onclick=e=>{if(!e.detail)select(i)}
+   b.onclick=e=>{if(!e.detail&&!b.disabled){select(i);begin()}}
    tray.append(b)
   }
  }
@@ -164,27 +254,37 @@ function render(){
  }
  select(sel)
 }
-function record(){g.history.push(structuredClone(g.p));if(g.history.length>24)g.history.shift()}
+function record(){begin();g.moves++;lastTap=null;g.history.push(structuredClone(g.p));if(g.history.length>24)g.history.shift()}
 function fits(q,i){
  let free=new Map(valid)
  g.p.forEach((p,j)=>{if(j!==i&&p.in)for(let t of p.q)free.set(key(t),free.get(key(t))&~t[2])})
  return q.every(t=>[3,6,9,12,15].includes(t[2])&&t[0]>=0&&t[0]<9&&(free.get(key(t))&t[2])===t[2])
 }
 function place(q,i){
- if(!fits(q,i))return
- record();g.p[i]={q,in:true};sel=null;note('');tone(590);render()
+ if(!fits(q,i)||complete())return
+ if(g.p[i].in&&same(q,g.p[i].q)){select(null);return}
+ record();g.p[i]={q,in:true};sel=null;note('');tone(590);buzz();render()
  if(g.p.every(p=>p.in)){
- if(!data.done.includes(l))data.done.push(l);save()
+ pause()
+ if(!daily&&!data.done.includes(l))data.done.push(l)
+ if(!g.legacy&&!g.helped){
+  const best=data.best[gameKey()]
+  data.best[gameKey()]={ms:Math.min(g.ms,best?.ms??Infinity),moves:Math.min(g.moves,best?.moves??Infinity)}
+ }
+ stats();save()
  setTimeout(()=>tone(740),100);setTimeout(()=>tone(880),200)
- show('Heart complete!',`<p>You solved level ${l+1}. You’ve completed ${data.done.length} of 120 challenges.</p><button class="primary" id="advance">${l===119?'All levels':'Next level'}</button>`)
- $('advance').onclick=()=>l===119?levels():start(l+1)
+ show('Heart complete!',`<p>${daily?'Daily challenge · '+dayLabel(daily):'Level '+(l+1)+' · '+data.done.length+' of 120 completed'}</p><p><strong>${$('stats').textContent}</strong>${g.helped?' · With hints':g.legacy?' · Resumed game':''}</p><p>${$('best').textContent}</p><button class="primary" id="advance">${daily?'Back to levels':l===119?'All levels':'Next level'}</button>`)
+ $('advance').onclick=()=>daily?start(data.l):l===119?levels():start(l+1)
  }
 }
 function transform(f){
+ if(drag&&!drag.held)return
  if(sel==null){note('Select a piece first');return}
  let p=g.p[sel],q=turn(p.q,f);record()
  if(p.in){let a=shift(q,min(p.q,0),min(p.q,1));if(fits(a,sel))q=a;else p.in=false}
+ const hinted=hintIndex===sel
  p.q=q;tone(400);render()
+ if(hinted){hintIndex=sel;hintStage=1}
 }
 function pointer(e){
  let r=board.getBoundingClientRect(),s=r.width/9
@@ -212,16 +312,22 @@ function guide(q,i){
  if(overlay.getAttribute('transform')!==pos)overlay.setAttribute('transform',pos)
 }
 document.addEventListener('pointerdown',e=>{
- if(e.button||drag||modal.open)return
+ if(e.button||drag||modal.open||!e.isPrimary)return
  let b=e.target.closest('[data-id]'),[x,y,s]=pointer(e)
  if(b&&!b.disabled){
+ if(complete()){note('Reset to play again');return}
  let i=+b.dataset.id,p=g.p[i],q=norm(p.q),ox=Math.floor(x)-min(p.q,0),oy=Math.floor(y)-min(p.q,1)
  if(!p.in){
  let r=b.querySelector('svg').getBoundingClientRect(),u=(Math.max(size(q,0),size(q,1),3)+.28)/Math.min(r.width,r.height)
  ox=(e.clientX-r.left-r.width/2)*u+(size(q,0)-1)/2;oy=(e.clientY-r.top-r.height/2)*u+(size(q,1)-1)/2
  }
  let [a,c]=q.slice().sort(([j,k],[m,n])=>Math.hypot(j-ox,k-oy)-Math.hypot(m-ox,n-oy))[0]
- document.body.setPointerCapture(e.pointerId);drag={id:e.pointerId,i,a,c,q,source:b,x:e.clientX,y:e.clientY};select(i);return
+ document.body.setPointerCapture(e.pointerId);drag={id:e.pointerId,i,a,c,q,source:b,x:e.clientX,y:e.clientY};select(i);begin()
+ hold=setTimeout(()=>{
+  if(!drag||drag.el)return
+  drag.held=true;transform(true);buzz()
+ },520)
+ return
  }
  if(board.contains(e.target)&&sel!=null){if($('guide').onpointerdown)return
  let q=norm(g.p[sel].q),t=target(x,y,sel,(size(q,0)-1)/2,(size(q,1)-1)/2)
@@ -236,19 +342,30 @@ document.addEventListener('pointermove',e=>{
 function move(e){
  let [x,y,s]=pointer(e)
  if(!drag){if($('guide').onpointerdown)return;if(sel!=null&&e.pointerType=='mouse'){let q=norm(g.p[sel].q);guide(target(x,y,sel,(size(q,0)-1)/2,(size(q,1)-1)/2),sel)}return}
- if(drag.id!=e.pointerId)return
+ if(drag.id!=e.pointerId||drag.held)return
  let {i,a,c,q}=drag
  if(!drag.el){
  if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return
+ clearTimeout(hold);lastTap=null
  document.body.insertAdjacentHTML('beforeend',`<svg id="ghost" width="${s*size(q,0)}" height="${s*size(q,1)}" viewBox="0 0 ${50*size(q,0)} ${50*size(q,1)}">${gem(q,i)}</svg>`)
  drag.el=$('ghost');drag.source.style.opacity=.22
  }
- drag.el.style.transform='translate3d('+(e.clientX-(a+.5)*s)+'px,'+(e.clientY-(c+.5)*s)+'px,0)'
- const col=Math.floor(x),row=Math.floor(y)
- if(col===drag.col&&row===drag.row)return
- drag.col=col;drag.row=row
- let t=shift(q,col-a,row-c)
- drag.t=fits(t,i)?t:null;guide(drag.t,i)
+ // Rank translations by distance to the grabbed cell. Never change orientation.
+ const dx=x-a-.5,dy=y-c-.5
+ let best=.87,t=null
+ for(let u=Math.ceil(dx-best);u<=dx+.87;u++){
+  for(let v=Math.ceil(dy-.87);v<=dy+.87;v++){
+   const distance=Math.hypot(u-dx,v-dy)
+   if(distance>best)continue
+   const candidate=shift(q,u,v)
+   if(fits(candidate,i)){best=distance;t=candidate}
+  }
+ }
+ drag.t=t;guide(t,i)
+ const left=t?min(t,0):dx,top=t?min(t,1):dy
+ drag.el.style.opacity=t?'.66':'.97'
+ drag.el.style.transform='translate3d('+(e.clientX+(left-x)*s)+'px,'+(e.clientY+(top-y)*s)+'px,0)'
+
 }
 function end(e){
  if(!drag||drag.id!=e.pointerId)return
@@ -256,7 +373,17 @@ function end(e){
  // Resolve a quick release even if the frame callback has not run yet.
  if(e.type==='pointerup')move(e)
  drag.source.style.opacity=''
- let {el,t,i}=drag;drag=null;if(!el)return;el.remove()
+ clearTimeout(hold)
+ let {el,t,i,held}=drag;drag=null
+ if(!el){
+  if(e.type==='pointerup'&&!held){
+   const now=performance.now()
+   if(lastTap?.i===i&&now-lastTap.time<320)transform(false)
+   else lastTap={i,time:now}
+  }
+  return
+ }
+ el.remove()
  if(e.type=='pointerup'){
  if(t){place(t,i);return}
  if(g.p[i].in&&document.querySelector('.side').contains(document.elementFromPoint(e.clientX,e.clientY))){record();g.p[i]={in:false,q:norm(g.p[i].q)}}
@@ -265,20 +392,45 @@ function end(e){
  render()
 }
 document.addEventListener('pointerup',end);document.addEventListener('pointercancel',end)
+document.addEventListener('contextmenu',e=>{if(e.target.closest('[data-id]'))e.preventDefault()})
+document.addEventListener('lostpointercapture',end)
 function same(q,r){return q.length===r.length&&q.every(t=>r.some(u=>key(u)===key(t)&&t[2]===u[2]))}
 $('hint').onclick=()=>{
  const answer=solutions[l]
+ if(complete()){note('Heart complete!');return}
+ begin();g.helped=true;save()
  const wrong=g.p.findIndex((p,i)=>p.in&&!same(p.q,answer[i]))
  if(wrong>=0){
- select(wrong);note(names[wrong]+' is blocking the solution. Move it first.');return
+ select(wrong);note(names[wrong]+' is in a different spot in my solution. Try moving it.');return
  }
  let i=sel!=null&&!g.p[sel].in?sel:g.p.findIndex(p=>!p.in)
  if(i<0){note('Heart complete!');return}
- select(i);guide(answer[i],i);note('Tap the highlighted shape to place it')
+ const stage=hintIndex===i?hintStage+1:1
+ select(i);hintIndex=i;hintStage=stage
+ const q=answer[i]
+ if(stage===1){
+  const centre=k=>q.reduce((n,t)=>n+t[k],0)/q.length
+  const area=(centre(1)<2?'top':centre(1)>4?'bottom':'middle')+' '+(centre(0)<3?'left':centre(0)>5?'right':'centre')
+  note(names[i]+' · Try the '+area+'. Tap Hint for orientation.');return
+ }
+ if(stage===2){
+  let r=norm(g.p[i].q),goal=norm(q)
+  for(const flip of [false,true]){
+   if(flip)r=turn(r,true)
+   for(let n=0;n<4;n++){
+    if(same(r,goal)){
+     const steps=[flip?'Flip':'',n?'Rotate × '+n:''].filter(Boolean).join(', then ')
+     note((steps||'Orientation is right')+'. Tap Hint to reveal the spot.');return
+    }
+    r=turn(r,false)
+   }
+  }
+ }
+ guide(answer[i],i);note('Tap the highlighted shape to place it')
  $('guide').setAttribute('pointer-events','all')
  $('guide').onpointerdown=e=>{e.stopPropagation();place(answer[i],i)}
 }
-function show(title,html){$('heading').textContent=title;$('content').innerHTML=html;if(!modal.open)modal.showModal()}
+function show(title,html){pause();$('heading').textContent=title;$('content').innerHTML=html;if(!modal.open)modal.showModal()}
 function levels(tier=Math.floor(l/24)){
  show('Choose a level',`<p>${data.done.length} of 120 completed</p><div class="row groups"><button id="lower" class="icon" aria-label="Previous tier" ${tier?'':'disabled'}>${icon('left')}</button><b>${tiers[tier]} · ${1+tier*24}–${24+tier*24}</b><button id="higher" class="icon" aria-label="Next tier" ${tier===4?'disabled':''}>${icon('right')}</button></div><div id="levels">`+Array.from({length:24},(_,j)=>{
  let i=tier*24+j
@@ -288,11 +440,12 @@ function levels(tier=Math.floor(l/24)){
  Array.from($('levels').children).forEach((b,i)=>b.onclick=()=>start(i+tier*24))
 }
 $('list').onclick=()=>levels();$('closeBtn').onclick=()=>modal.close()
-$('help').onclick=()=>show('How to play','<p>Fill the heart around the locked gems. A gem covers either a whole square or a diagonal half. Two matching halves can share a square.</p><p>Drag a piece onto the board, or select it and tap an empty space. Rotate or flip it to line up the diagonals.</p><p>Drag a piece back to the tray to remove it. Hint shows a possible next move. Your progress saves on this device.</p><p>Difficulty is estimated from forced moves, choices and how far ahead you need to look.</p><p>Keyboard shortcuts · R to rotate, F to flip, Z to undo.</p>')
+$('help').onclick=()=>show('How to play','<p>Fill the heart around the locked gems. A gem covers either a whole square or a diagonal half. Two matching halves can share a square.</p><p>Drag a piece onto the board, or select it and tap an empty space. Rotate or flip it to line up the diagonals.</p><p>Drag a piece back to the tray to remove it. Double-tap to rotate or hold to flip. Sound also controls vibration where supported.</p><p>Tap Hint for a region, then orientation, then the exact spot. Daily rotates at midnight UTC. Share sends just the puzzle.</p><p>Each placement, rotation, flip, removal or undo counts as a move. Fastest time and fewest moves are saved separately on this device for fresh, unassisted games.</p><p>Difficulty is estimated from forced moves, choices and how far ahead you need to look.</p><p>Keyboard shortcuts · R to rotate, F to flip, Z to undo.</p>')
 $('prev').onclick=()=>start(l-1);$('next').onclick=()=>start(l+1)
 $('rotate').onclick=()=>transform(false);$('flip').onclick=()=>transform(true)
-$('undo').onclick=()=>{if(g.history.length){g.p=g.history.pop();sel=null;note('');render()}}
-$('reset').onclick=()=>{if(!g.history.length){start(l,true);return}show('Reset level?','<p>Clear your moves on this level?</p><button class=primary id=confirmReset>Reset level</button>');$('confirmReset').onclick=()=>start(l,true)}
+$('undo').onclick=()=>{if(g.history.length){if(complete())g.legacy=true;g.p=g.history.pop();g.moves++;begin();sel=null;note('');render()}}
+$('reset').onclick=()=>{if(!g.history.length&&!g.moves&&!g.helped&&!complete()){start(l,true,daily);return}show('Reset level?','<p>Clear your moves on this level?</p><button class=primary id=confirmReset>Reset level</button>');$('confirmReset').onclick=()=>start(l,true,daily)}
 $('sound').onclick=()=>{data.sound=!data.sound;render();tone()}
 document.addEventListener('keydown',e=>{if(modal.open||drag||e.metaKey||e.ctrlKey)return;let b={r:'rotate',f:'flip',z:'undo'}[e.key.toLowerCase()];if(b)$(b).click()})
-start(l)
+route()
+
