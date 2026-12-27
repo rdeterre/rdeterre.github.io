@@ -26,7 +26,7 @@ function initial(i){
 }
 // Keep pointer targets exact even when the visible corners are rounded.
 const shapes={3:'h50v50z',6:'m50 0v50h-50z',12:'l50 50h-50z',9:'h50l-50 50z',15:'h50v50h-50z'}
-function gem(q,i,lock=false){
+function gem(q,i,lock=false,seated=false){
  const shape=q.map(([x,y,m])=>'M'+(x*50)+' '+(y*50)+shapes[m]).join('')
  let joins='',tops=''
  for(const [x,y,m] of q){
@@ -37,7 +37,7 @@ function gem(q,i,lock=false){
   const [cx,cy]={3:[34,16],6:[34,34],9:[16,16],12:[16,34],15:[25,25]}[m]
   tops+=`<path fill="${colors[i]}" opacity=".12" transform="translate(${a+cx*.15} ${b+cy*.15}) scale(.85)" d="M0 0${shapes[m]}"/><svg x="${a}" y="${b}" width="50" height="50" viewBox="${i*152+1} ${[3,6,9,12,15].indexOf(m)*152+1} 150 150" overflow="hidden"><use href="#texture"/></svg>`
  }
- const tiles=`<path d="${shape}" fill="transparent"/><g pointer-events="none"><path fill="${colors[i]}" d="${joins}"/><path fill="#231129" opacity=".08" d="${joins}"/>${tops}</g>`
+ const tiles=`<path d="${shape}" fill="transparent"/><g pointer-events="none" opacity="${seated ? .71 : .87}"><path fill="${colors[i]}" d="${joins}"/><path fill="#231129" opacity=".08" d="${joins}"/>${tops}</g>`
  let mark=''
  if(lock){
  let [x,y]=q.find(t=>t[2]===15)||q[0]
@@ -45,10 +45,24 @@ function gem(q,i,lock=false){
  }
  return tiles+mark
 }
-let base='<defs><image id="texture" width="1520" height="760" href="tiles.png"/><linearGradient id="hole" x2="0" y2="1"><stop stop-color="#c1d3c8"/><stop offset="1" stop-color="#e1ebe3"/></linearGradient></defs>'
-for(let id of valid.keys()){
- let x=id%10*50,y=Math.floor(id/10)*50
- base+='<rect x="'+(x+1)+'" y="'+(y+1)+'" width="48" height="48" rx="1.5" fill="url(#hole)"/>'
+// Each recess stays under the translucent piece, including shared half tiles.
+let base=`<defs>
+ <image id="texture" width="1520" height="760" href="tiles.png"/>
+ <linearGradient id="floor" x2=".16" y2="1">
+  <stop stop-color="#c5d5cd"/><stop offset=".26" stop-color="#dbe6df"/><stop offset="1" stop-color="#e4ede7"/>
+ </linearGradient>
+ <g id="socket">
+  <rect x=".5" y=".5" width="49" height="49" rx="2" fill="#fff"/>
+  <rect x="1.5" y="1.5" width="47" height="47" rx="1.5" fill="#bdcec4"/>
+  <path d="M2 2H48L43 8H7Z" fill="#9eafa7"/>
+  <path d="M2 2L7 8V43L2 48Z" fill="#b3c4bb"/>
+  <path d="M48 2V48L43 43V8Z" fill="#eaf1ec"/>
+  <path d="M2 48L7 43H43L48 48Z" fill="#fafffc"/>
+  <rect x="7" y="8" width="36" height="35" rx="1.25" fill="url(#floor)"/>
+ </g>
+</defs>`
+for(const id of valid.keys()){
+ base+=`<use href="#socket" x="${id%10*50}" y="${Math.floor(id/10)*50}"/>`
 }
 let data=JSON.parse(localStorage.getItem('heartfitHalf1')||'{"l":0,"done":[],"games":{},"sound":true}'),l=data.l,g,sel=null,drag=null,tm,audio
 // Keep storage and serialization off the pointer path. Flush before leaving.
@@ -81,7 +95,7 @@ function start(n,reset=false){
 const order=[0,2,3,5,6,9,1,4,7,8]
 const slots=[],layers=[],drawn=[]
 let displayed=-1,frame=0,lastPointer,previewKey=''
-board.innerHTML=base+solutions[0].map((_,i)=>'<g id="layer'+i+'"></g>').join('')+'<g id="guide" pointer-events="none" opacity=".48"></g>'
+board.innerHTML=base+solutions[0].map((_,i)=>'<g id="layer'+i+'"></g>').join('')+'<g id="guide" pointer-events="none" opacity=".62"></g>'
 const overlay=$('guide')
 function select(i){
  sel=i
@@ -122,7 +136,7 @@ function render(){
   const signature=String(p.in)+p.q.join('|')
   if(drawn[i]===signature)continue
   drawn[i]=signature
-  layer.innerHTML=p.in?gem(p.q,i,!b):''
+  layer.innerHTML=p.in?gem(p.q,i,!b,true):''
   if(!b)continue
   if(p.in)layer.dataset.id=i
   else delete layer.dataset.id
