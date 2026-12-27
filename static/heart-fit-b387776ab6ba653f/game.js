@@ -1,0 +1,266 @@
+const $=s=>document.getElementById(s),icons={
+help:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 1 1 5 2.2Q12 12 12 14M12 17h.01',
+on:'M3 9h4l5-4v14l-5-4H3ZM16 9q3 3 0 6M19 6q6 6 0 12',off:'M3 9h4l5-4v14l-5-4H3ZM16 10l5 5m0-5-5 5',
+left:'M15 6l-6 6 6 6',right:'M9 6l6 6-6 6',grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+rotate:'M20 10a8.5 8.5 0 1 0 0 5M20 4v6h-6',flip:'M12 3v3m0 4v4m0 4v3M8 5v14H2zM16 5v14h6z',undo:'M9 4 3 10l6 6M3 10h11q7 0 7 9',reset:'M4 10a8.5 8.5 0 1 1 0 5M4 4v6h6',hint:'M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9ZM10 21h4',close:'M6 6l12 12M6 18 18 6'}
+const icon=i=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[i]}"/></svg>`
+document.querySelectorAll('[data-i]').forEach(b=>b.innerHTML=icon(b.dataset.i)+b.innerHTML)
+const colors=['#8042da','#ef102b','#00a374','#0074e0','#ffbe00','#fa4090','#92c400','#4232ba','#00bdd7','#ff5809']
+const names=['Violet','Coral','Teal','Blue','Gold','Pink','Lime','Indigo','Sky','Orange']
+const board=$('board'),tray=$('tray'),modal=$('modal'),solutions=levelsData.map(t=>t.p)
+const tiers=['Starter','Junior','Expert','Master','Wizard'],fixed=()=>levelsData[l].f
+const key=([x,y])=>y*10+x
+const valid=new Map()
+for(const t of solutions[0].flat())valid.set(key(t),(valid.get(key(t))||0)|t[2])
+const shift=(q,i,j)=>q.map(([x,y,m])=>[x+i,y+j,m]),min=(q,k)=>Math.min(...q.map(t=>t[k])),size=(q,k)=>Math.max(...q.map(t=>t[k]))+1,norm=q=>shift(q,-min(q,0),-min(q,1))
+function turn(q,flip){
+ return norm(q.map(([x,y,m])=>flip?[-x,y,(m&5)|((m&2)<<2)|((m&8)>>2)]:[-y,x,(m<<1&15)|(m>>3)]))
+}
+function initial(i){
+ let q=norm(solutions[l][i])
+ if(l>2){
+ if((i+l)%3===0)q=turn(q,true)
+ for(let n=(i*3+l)%4;n>0;n--)q=turn(q,false)
+ }
+ return q
+}
+// Keep pointer targets exact even when the visible corners are rounded.
+const shapes={3:'h50v50z',6:'m50 0v50h-50z',12:'l50 50h-50z',9:'h50l-50 50z',15:'h50v50h-50z'}
+function gem(q,i,lock=false){
+ const shape=q.map(([x,y,m])=>'M'+(x*50)+' '+(y*50)+shapes[m]).join('')
+ let joins='',tops=''
+ for(const [x,y,m] of q){
+  const a=50*x,b=50*y
+  if((m&2)&&q.some(([u,v,f])=>u===x+1&&v===y&&(f&8)))joins+=`M${a+46} ${b+6}h8v38h-8z`
+  if((m&4)&&q.some(([u,v,f])=>u===x&&v===y+1&&(f&1)))joins+=`M${a+6} ${b+46}h38v8h-38z`
+  // Keep the colour and silhouette visible while the texture downloads.
+  const [cx,cy]={3:[34,16],6:[34,34],9:[16,16],12:[16,34],15:[25,25]}[m]
+  tops+=`<path fill="${colors[i]}" opacity=".12" transform="translate(${a+cx*.15} ${b+cy*.15}) scale(.85)" d="M0 0${shapes[m]}"/><svg x="${a}" y="${b}" width="50" height="50" viewBox="${i*152+1} ${[3,6,9,12,15].indexOf(m)*152+1} 150 150" overflow="hidden"><use href="#texture"/></svg>`
+ }
+ const tiles=`<path d="${shape}" fill="transparent"/><g pointer-events="none"><path fill="${colors[i]}" d="${joins}"/><path fill="#231129" opacity=".08" d="${joins}"/>${tops}</g>`
+ let mark=''
+ if(lock){
+ let [x,y]=q.find(t=>t[2]===15)||q[0]
+ mark='<g transform="translate('+(x*50+25)+' '+(y*50+25)+')" fill="white" style="filter:drop-shadow(0 1px 1.5px #2217373d)"><path d="M-5 0v-4a5 5 0 0 1 10 0v4" stroke="white" fill="none" stroke-width="3"/><rect x="-8" y="-2" width="16" height="12" rx="3"/></g>'
+ }
+ return tiles+mark
+}
+let base='<defs><image id="texture" width="1520" height="760" href="tiles.png"/><linearGradient id="hole" x2="0" y2="1"><stop stop-color="#c1d3c8"/><stop offset="1" stop-color="#e1ebe3"/></linearGradient></defs>'
+for(let id of valid.keys()){
+ let x=id%10*50,y=Math.floor(id/10)*50
+ base+='<rect x="'+(x+1)+'" y="'+(y+1)+'" width="48" height="48" rx="1.5" fill="url(#hole)"/>'
+}
+let data=JSON.parse(localStorage.getItem('heartfitHalf1')||'{"l":0,"done":[],"games":{},"sound":true}'),l=data.l,g,sel=null,drag=null,tm,audio
+// Keep storage and serialization off the pointer path. Flush before leaving.
+let pendingSave
+function save(){
+ clearTimeout(pendingSave)
+ pendingSave=setTimeout(flush,150)
+}
+function flush(){
+ clearTimeout(pendingSave)
+ pendingSave=null
+ data.l=l
+ for(let k in data.games)if(+k!==l)data.games[k].history=data.games[k].history.slice(-3)
+ localStorage.setItem('heartfitHalf1',JSON.stringify(data))
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&pendingSave)flush()})
+window.addEventListener?.('pagehide',()=>{if(pendingSave)flush()})
+function tone(freq=440){
+ if(!data.sound||!window.AudioContext)return
+ audio??=new AudioContext();let a=audio.createOscillator(),v=audio.createGain();a.connect(v);v.connect(audio.destination);a.frequency.value=freq;v.gain.value=.065;v.gain.exponentialRampToValueAtTime(.0001,audio.currentTime+.18);a.start();a.stop(audio.currentTime+.19)
+}
+function note(s){clearTimeout(tm);$('toast').textContent=s;tm=setTimeout(()=>$('toast').textContent='',2500)}
+
+function start(n,reset=false){
+ if(!Number.isInteger(n)||n<0||n>=solutions.length)return
+ l=n;sel=null;note('');modal.close()
+ if(reset||!data.games[l])data.games[l]={p:solutions[l].map((q,i)=>({q:fixed().includes(i)?q:initial(i),in:fixed().includes(i)})),history:[]}
+ g=data.games[l];render()
+}
+const order=[0,2,3,5,6,9,1,4,7,8]
+const slots=[],layers=[],drawn=[]
+let displayed=-1,frame=0,lastPointer,previewKey=''
+board.innerHTML=base+solutions[0].map((_,i)=>'<g id="layer'+i+'"></g>').join('')+'<g id="guide" pointer-events="none" opacity=".48"></g>'
+const overlay=$('guide')
+function select(i){
+ sel=i
+ if(frame){cancelAnimationFrame(frame);frame=0}
+ overlay.onpointerdown=null
+ overlay.setAttribute('pointer-events','none')
+ guide(null)
+ board.classList.toggle('pick',i!=null)
+ for(const j of order){
+  const slot=slots[j]
+  if(slot)slot.className='slot'+(j===i?' selected':'')
+  layers[j].style.filter='drop-shadow(0 1.6px 1.1px #112c3316)'+(j===i?' brightness(1.14)':'')
+ }
+}
+function render(){
+ save()
+ if(displayed!==l){
+  displayed=l;drawn.length=0
+  $('level').textContent='Level '+String(l+1).padStart(2,'0')
+  $('difficulty').textContent=tiers[Math.floor(l/24)]
+  $('prev').disabled=!l;$('next').disabled=l===119
+  tray.innerHTML='';tray.dataset.n=10-fixed().length
+  for(const i of order){
+   const layer=layers[i]=$('layer'+i)
+   slots[i]=null
+   if(fixed().includes(i)){delete layer.dataset.id;continue}
+   const b=slots[i]=document.createElement('button')
+   b.dataset.id=i;b.setAttribute('aria-label',names[i]+' piece')
+   b.onclick=e=>{if(!e.detail)select(i)}
+   tray.append(b)
+  }
+ }
+ $('sound').innerHTML=icon(data.sound?'on':'off')
+ $('undo').disabled=!g.history.length
+ $('count').textContent=g.p.filter(p=>!p.in).length+' left'
+ for(const i of order){
+  const p=g.p[i],b=slots[i],layer=layers[i]
+  const signature=String(p.in)+p.q.join('|')
+  if(drawn[i]===signature)continue
+  drawn[i]=signature
+  layer.innerHTML=p.in?gem(p.q,i,!b):''
+  if(!b)continue
+  if(p.in)layer.dataset.id=i
+  else delete layer.dataset.id
+  b.disabled=p.in
+  let w=size(p.q,0)*50,h=size(p.q,1)*50,d=Math.max(w,h,150)+14
+  b.innerHTML=p.in?'✓':`<svg viewBox="${(w-d)/2} ${(h-d)/2} ${d} ${d}"><g style="filter:drop-shadow(0 3px 2px #2039321c)">${gem(p.q,i)}</g></svg>`
+ }
+ select(sel)
+}
+function record(){g.history.push(structuredClone(g.p));if(g.history.length>24)g.history.shift()}
+function fits(q,i){
+ let free=new Map(valid)
+ g.p.forEach((p,j)=>{if(j!==i&&p.in)for(let t of p.q)free.set(key(t),free.get(key(t))&~t[2])})
+ return q.every(t=>[3,6,9,12,15].includes(t[2])&&t[0]>=0&&t[0]<9&&(free.get(key(t))&t[2])===t[2])
+}
+function place(q,i){
+ if(!fits(q,i))return
+ record();g.p[i]={q,in:true};sel=null;note('');tone(590);render()
+ if(g.p.every(p=>p.in)){
+ if(!data.done.includes(l))data.done.push(l);save()
+ setTimeout(()=>tone(740),100);setTimeout(()=>tone(880),200)
+ show('Heart complete!',`<p>You solved level ${l+1}. You’ve completed ${data.done.length} of 120 challenges.</p><button class="primary" id="advance">${l===119?'All levels':'Next level'}</button>`)
+ $('advance').onclick=()=>l===119?levels():start(l+1)
+ }
+}
+function transform(f){
+ if(sel==null){note('Select a piece first');return}
+ let p=g.p[sel],q=turn(p.q,f);record()
+ if(p.in){let a=shift(q,min(p.q,0),min(p.q,1));if(fits(a,sel))q=a;else p.in=false}
+ p.q=q;tone(400);render()
+}
+function pointer(e){
+ let r=board.getBoundingClientRect(),s=r.width/9
+ return [(e.clientX-r.left)/s,(e.clientY-r.top)/s,s]
+}
+function target(x,y,i,ox,oy){
+ let q=norm(g.p[i].q),a=[]
+ let dx=x%1-.5,dy=y%1-.5,d=Math.abs(dx)>Math.abs(dy)?(dx>0?1:3):(dy>0?2:0)
+ for(let [u,v,m] of q){
+ if(!(m>>d&1)&&Math.hypot(dx,dy)>.12)continue
+ let t=shift(q,Math.floor(x)-u,Math.floor(y)-v)
+ if(fits(t,i))a.push([Math.hypot(u-ox,v-oy),t])
+ }
+ return a.sort((a,b)=>a[0]-b[0])[0]?.[1]
+}
+// Reuse the same preview as it snaps from one square to another.
+function guide(q,i){
+ if(!q){
+  if(previewKey){overlay.innerHTML='';previewKey=''}
+  return
+ }
+ const local=norm(q),id=i+':'+local.join('|')
+ if(id!==previewKey){overlay.innerHTML=gem(local,i);previewKey=id}
+ const pos='translate('+min(q,0)*50+' '+min(q,1)*50+')'
+ if(overlay.getAttribute('transform')!==pos)overlay.setAttribute('transform',pos)
+}
+document.addEventListener('pointerdown',e=>{
+ if(e.button||drag||modal.open)return
+ let b=e.target.closest('[data-id]'),[x,y,s]=pointer(e)
+ if(b&&!b.disabled){
+ let i=+b.dataset.id,p=g.p[i],q=norm(p.q),ox=Math.floor(x)-min(p.q,0),oy=Math.floor(y)-min(p.q,1)
+ if(!p.in){
+ let r=b.querySelector('svg').getBoundingClientRect(),u=(Math.max(size(q,0),size(q,1),3)+.28)/Math.min(r.width,r.height)
+ ox=(e.clientX-r.left-r.width/2)*u+(size(q,0)-1)/2;oy=(e.clientY-r.top-r.height/2)*u+(size(q,1)-1)/2
+ }
+ let [a,c]=q.slice().sort(([j,k],[m,n])=>Math.hypot(j-ox,k-oy)-Math.hypot(m-ox,n-oy))[0]
+ document.body.setPointerCapture(e.pointerId);drag={id:e.pointerId,i,a,c,q,source:b,x:e.clientX,y:e.clientY};select(i);return
+ }
+ if(board.contains(e.target)&&sel!=null){if($('guide').onpointerdown)return
+ let q=norm(g.p[sel].q),t=target(x,y,sel,(size(q,0)-1)/2,(size(q,1)-1)/2)
+ if(t)place(t,sel);else note('Try another spot or rotate the piece')
+ }
+})
+document.addEventListener('pointermove',e=>{
+ if(drag?drag.id!==e.pointerId:sel==null||e.pointerType!=='mouse'||overlay.onpointerdown)return
+ lastPointer=e
+ if(!frame)frame=requestAnimationFrame(()=>{frame=0;move(lastPointer)})
+})
+function move(e){
+ let [x,y,s]=pointer(e)
+ if(!drag){if($('guide').onpointerdown)return;if(sel!=null&&e.pointerType=='mouse'){let q=norm(g.p[sel].q);guide(target(x,y,sel,(size(q,0)-1)/2,(size(q,1)-1)/2),sel)}return}
+ if(drag.id!=e.pointerId)return
+ let {i,a,c,q}=drag
+ if(!drag.el){
+ if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return
+ document.body.insertAdjacentHTML('beforeend',`<svg id="ghost" width="${s*size(q,0)}" height="${s*size(q,1)}" viewBox="0 0 ${50*size(q,0)} ${50*size(q,1)}">${gem(q,i)}</svg>`)
+ drag.el=$('ghost');drag.source.style.opacity=.22
+ }
+ drag.el.style.transform='translate3d('+(e.clientX-(a+.5)*s)+'px,'+(e.clientY-(c+.5)*s)+'px,0)'
+ const col=Math.floor(x),row=Math.floor(y)
+ if(col===drag.col&&row===drag.row)return
+ drag.col=col;drag.row=row
+ let t=shift(q,col-a,row-c)
+ drag.t=fits(t,i)?t:null;guide(drag.t,i)
+}
+function end(e){
+ if(!drag||drag.id!=e.pointerId)return
+ if(frame){cancelAnimationFrame(frame);frame=0}
+ // Resolve a quick release even if the frame callback has not run yet.
+ if(e.type==='pointerup')move(e)
+ drag.source.style.opacity=''
+ let {el,t,i}=drag;drag=null;if(!el)return;el.remove()
+ if(e.type=='pointerup'){
+ if(t){place(t,i);return}
+ if(g.p[i].in&&document.querySelector('.side').contains(document.elementFromPoint(e.clientX,e.clientY))){record();g.p[i]={in:false,q:norm(g.p[i].q)}}
+ else note('That piece doesn’t fit there')
+ }
+ render()
+}
+document.addEventListener('pointerup',end);document.addEventListener('pointercancel',end)
+function same(q,r){return q.length===r.length&&q.every(t=>r.some(u=>key(u)===key(t)&&t[2]===u[2]))}
+$('hint').onclick=()=>{
+ const answer=solutions[l]
+ const wrong=g.p.findIndex((p,i)=>p.in&&!same(p.q,answer[i]))
+ if(wrong>=0){
+ select(wrong);note(names[wrong]+' is blocking the solution. Move it first.');return
+ }
+ let i=sel!=null&&!g.p[sel].in?sel:g.p.findIndex(p=>!p.in)
+ if(i<0){note('Heart complete!');return}
+ select(i);guide(answer[i],i);note('Tap the highlighted shape to place it')
+ $('guide').setAttribute('pointer-events','all')
+ $('guide').onpointerdown=e=>{e.stopPropagation();place(answer[i],i)}
+}
+function show(title,html){$('heading').textContent=title;$('content').innerHTML=html;if(!modal.open)modal.showModal()}
+function levels(tier=Math.floor(l/24)){
+ show('Choose a level',`<p>${data.done.length} of 120 completed</p><div class="row groups"><button id="lower" class="icon" aria-label="Previous tier" ${tier?'':'disabled'}>${icon('left')}</button><b>${tiers[tier]} · ${1+tier*24}–${24+tier*24}</b><button id="higher" class="icon" aria-label="Next tier" ${tier===4?'disabled':''}>${icon('right')}</button></div><div id="levels">`+Array.from({length:24},(_,j)=>{
+ let i=tier*24+j
+ return `<button class="${i===l?'current ':''}${data.done.includes(i)?'done':''}">${i+1}${data.done.includes(i)?' ✓':''}</button>`
+ }).join('')+'</div>')
+ $('lower').onclick=()=>levels(tier-1);$('higher').onclick=()=>levels(tier+1)
+ Array.from($('levels').children).forEach((b,i)=>b.onclick=()=>start(i+tier*24))
+}
+$('list').onclick=()=>levels();$('closeBtn').onclick=()=>modal.close()
+$('help').onclick=()=>show('How to play','<p>Fill the heart around the locked gems. A gem covers either a whole square or a diagonal half. Two matching halves can share a square.</p><p>Drag a piece onto the board, or select it and tap an empty space. Rotate or flip it to line up the diagonals.</p><p>Drag a piece back to the tray to remove it. Hint shows a possible next move. Your progress saves on this device.</p><p>Difficulty is estimated from forced moves, choices and how far ahead you need to look.</p><p>Keyboard shortcuts · R to rotate, F to flip, Z to undo.</p>')
+$('prev').onclick=()=>start(l-1);$('next').onclick=()=>start(l+1)
+$('rotate').onclick=()=>transform(false);$('flip').onclick=()=>transform(true)
+$('undo').onclick=()=>{if(g.history.length){g.p=g.history.pop();sel=null;note('');render()}}
+$('reset').onclick=()=>{if(!g.history.length){start(l,true);return}show('Reset level?','<p>Clear your moves on this level?</p><button class=primary id=confirmReset>Reset level</button>');$('confirmReset').onclick=()=>start(l,true)}
+$('sound').onclick=()=>{data.sound=!data.sound;render();tone()}
+document.addEventListener('keydown',e=>{if(modal.open||drag||e.metaKey||e.ctrlKey)return;let b={r:'rotate',f:'flip',z:'undo'}[e.key.toLowerCase()];if(b)$(b).click()})
+start(l)
