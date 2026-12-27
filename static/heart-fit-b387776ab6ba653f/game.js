@@ -26,6 +26,24 @@ function initial(i){
 }
 // Keep pointer targets exact even when the visible corners are rounded.
 const shapes={3:'h50v50z',6:'m50 0v50h-50z',12:'l50 50h-50z',9:'h50l-50 50z',15:'h50v50h-50z'}
+// The recessed socket shows through the face. Give the raised rim its own
+// upper-left light so the socket's shadow doesn't invert the piece.
+const rims={}
+for(const m of [3,6,9,12,15]){
+ const corners=d=>{
+  const h=50-d, k=d*(1+Math.SQRT2), t=50-k
+  return {3:[[k,d],[h,d],[h,t]],6:[[h,k],[h,h],[k,h]],
+   9:[[d,d],[t,d],[d,t]],12:[[d,k],[t,h],[d,h]],
+   15:[[d,d],[h,d],[h,h],[d,h]]}[m]
+ }
+ const outer=corners(.9), inner=corners(7.5)
+ rims[m]=outer.map(([x,y],j)=>{
+  const n=(j+1)%outer.length, [u,v]=outer[n]
+  const light=((u-x)*.82-(v-y)*.57)/Math.hypot(u-x,v-y)
+  const alpha=(Math.abs(light)*(light>0 ? .43 : .22)).toFixed(3)
+  return `<path d="M${x},${y}L${u},${v} ${inner[n]} ${inner[j]}Z" fill="${light>0?'#fff':'#201337'}" opacity="${alpha}"/>`
+ }).join('')
+}
 function gem(q,i,lock=false,seated=false){
  const shape=q.map(([x,y,m])=>'M'+(x*50)+' '+(y*50)+shapes[m]).join('')
  let joins='',tops=''
@@ -35,7 +53,7 @@ function gem(q,i,lock=false,seated=false){
   if((m&4)&&q.some(([u,v,f])=>u===x&&v===y+1&&(f&1)))joins+=`M${a+6} ${b+46}h38v8h-38z`
   // Keep the colour and silhouette visible while the texture downloads.
   const [cx,cy]={3:[34,16],6:[34,34],9:[16,16],12:[16,34],15:[25,25]}[m]
-  tops+=`<path fill="${colors[i]}" opacity=".12" transform="translate(${a+cx*.15} ${b+cy*.15}) scale(.85)" d="M0 0${shapes[m]}"/><svg x="${a}" y="${b}" width="50" height="50" viewBox="${i*152+1} ${[3,6,9,12,15].indexOf(m)*152+1} 150 150" overflow="hidden"><use href="#texture"/></svg>`
+  tops+=`<path fill="${colors[i]}" opacity=".12" transform="translate(${a+cx*.15} ${b+cy*.15}) scale(.85)" d="M0 0${shapes[m]}"/><svg x="${a}" y="${b}" width="50" height="50" viewBox="${i*152+1} ${[3,6,9,12,15].indexOf(m)*152+1} 150 150" overflow="hidden"><use href="#texture"/></svg><g transform="translate(${a} ${b})">${rims[m]}</g>`
  }
  const tiles=`<path d="${shape}" fill="transparent"/><g pointer-events="none" opacity="${seated ? .71 : .87}"><path fill="${colors[i]}" d="${joins}"/><path fill="#231129" opacity=".08" d="${joins}"/>${tops}</g>`
  let mark=''
